@@ -1,0 +1,8 @@
+paths.json
+out/
+dl/
+installed/
+bin/
+obj/
+__pycache__/
+*.pkl

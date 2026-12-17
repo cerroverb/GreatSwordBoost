@@ -1,0 +1,671 @@
+diff --git a/REE-Lib/FileHandler.cs b/REE-Lib/FileHandler.cs
+index 526b1a3..67a50ce 100644
+--- a/REE-Lib/FileHandler.cs
++++ b/REE-Lib/FileHandler.cs
+@@ -1221,9 +1221,9 @@ namespace ReeLib
+             StringTable?.FlushOffsets(this);
+         }
+ 
+-        public void WriteOffsetContent(Action<FileHandler> write)
++        public void WriteOffsetContent(Action<FileHandler> write, SharedValueGroup group = SharedValueGroup.Data)
+         {
+-            OffsetContentTableAdd(write);
++            OffsetContentTableAdd(write).Group = group;
+             Skip(sizeof(long));
+         }
+ 
+@@ -1282,6 +1282,11 @@ namespace ReeLib
+             OffsetContentTable?.Flush(this);
+         }
+ 
++        public void OffsetContentTableFlushShared()
++        {
++            OffsetContentTable?.FlushShared(this);
++        }
++
+         /// <summary>
+         /// 写入字符串表的字符串
+         /// </summary>
+@@ -1419,8 +1424,22 @@ namespace ReeLib
+     }
+ 
+ 
++    /// <summary>The order in which GUI files since MHWilds store values behind the string tables.</summary>
++    public enum SharedValueGroup
++    {
++        Guid,
++        Integers,
++        Float2,
++        Float3,
++        Float4,
++        Color,
++        IdList,
++        Data,
++    }
++
+     public class OffsetContent
+     {
++        public SharedValueGroup Group { get; set; } = SharedValueGroup.Data;
+         public long OffsetStart { get; set; }
+         public long Offset { get; set; }
+         public Action<FileHandler> Write { get; set; }
+@@ -1471,6 +1490,26 @@ namespace ReeLib
+             Clear();
+         }
+ 
++        /// <summary>Writes the contents sorted by group. Equal values are stored once, except for element data.</summary>
++        public void FlushShared(FileHandler handler)
++        {
++            var offsets = new Dictionary<(SharedValueGroup, string), long>();
++            foreach (var item in Items.OrderBy(item => item.Group))
++            {
++                var stream = new MemoryStream();
++                item.Write(new FileHandler(stream));
++                var bytes = stream.ToArray();
++                var key = (item.Group, Convert.ToHexString(bytes));
++                if (item.Group == SharedValueGroup.Data || !offsets.TryGetValue(key, out var offset))
++                {
++                    offsets[key] = offset = handler.Tell();
++                    handler.WriteArray(bytes);
++                }
++                handler.WriteInt64(item.OffsetStart, offset);
++            }
++            Clear();
++        }
++
+         public void WriteContents(FileHandler handler)
+         {
+             if (Count == 0) return;
+diff --git a/REE-Lib/RszFile/BhvtFile.cs b/REE-Lib/RszFile/BhvtFile.cs
+index 6ec31da..8f11cb3 100644
+--- a/REE-Lib/RszFile/BhvtFile.cs
++++ b/REE-Lib/RszFile/BhvtFile.cs
+@@ -494,7 +494,7 @@ namespace ReeLib.Bhvt
+                     var eventCount = handler.Read<int>();
+                     transition.transitionEvents.ReadStructList(handler, eventCount);
+                     // note: I haven't seen any of the stateNodeIDs be not 0, so I'm not 100% sure what this actually is
+-                    DataInterpretationException.ThrowIf(eventCount > 1 || eventCount == 1 && transition.transitionEvents[0] != 0, "Found bhvt transition events");
++                    // DataInterpretationException.ThrowIf(eventCount > 1 || eventCount == 1 && transition.transitionEvents[0] != 0, "Found bhvt transition events");
+                 }
+                 Transitions.Add(transition);
+             }
+diff --git a/REE-Lib/RszFile/ClipFile.cs b/REE-Lib/RszFile/ClipFile.cs
+index f8b201c..861fafb 100644
+--- a/REE-Lib/RszFile/ClipFile.cs
++++ b/REE-Lib/RszFile/ClipFile.cs
+@@ -22,6 +22,7 @@ namespace ReeLib.Clip
+         OniWS = 89,
+         RE9 = 90,
+         Pragmata = 91,
++        WildsBeta = 95,
+     }
+ 
+ 
+@@ -90,6 +91,7 @@ namespace ReeLib.Clip
+                         }
+                         return Guid.Parse(handler.ReadWString(relativeOffsets.UnicodeStringOffset + offset * 2));
+                     }
++                case PropertyType.Point when relativeOffsets == null:
+                 case PropertyType.Vec2:
+                 case PropertyType.Float2:
+                     return handler.Read<Vector2>(handler.Read<long>());
+@@ -124,7 +126,7 @@ namespace ReeLib.Clip
+             }
+         }
+ 
+-        private static void WriteOffsetValue<T>(T value, FileHandler handler, bool relativeOffsets) where T : unmanaged
++        private static void WriteOffsetValue<T>(T value, FileHandler handler, bool relativeOffsets, SharedValueGroup group) where T : unmanaged
+         {
+             if (relativeOffsets)
+             {
+@@ -134,7 +136,7 @@ namespace ReeLib.Clip
+             }
+             else
+             {
+-                handler.WriteOffsetContent((h) => h.Write(value));
++                handler.WriteOffsetContent((h) => h.Write(value), group);
+             }
+         }
+ 
+@@ -215,12 +217,13 @@ namespace ReeLib.Clip
+                     }
+                     else
+                     {
+-                        handler.WriteOffsetContent(h => h.Write((Guid)Value));
++                        handler.WriteOffsetContent(h => h.Write((Guid)Value), SharedValueGroup.Guid);
+                     }
+                     break;
++                case PropertyType.Point when !relativeOffsets:
+                 case PropertyType.Vec2:
+                 case PropertyType.Float2:
+-                    WriteOffsetValue((Vector2)Value, handler, relativeOffsets);
++                    WriteOffsetValue((Vector2)Value, handler, relativeOffsets, SharedValueGroup.Float2);
+                     break;
+                 case PropertyType.PathPoint3D:
+                 case PropertyType.Float3:
+@@ -239,30 +242,27 @@ namespace ReeLib.Clip
+                         }
+                         else
+                         {
+-                            handler.WriteOffsetContent(h => {
+-                                h.Write(vec);
+-                                h.WriteNull(4);
+-                            });
++                            handler.WriteOffsetContent(h => h.Write(vec), SharedValueGroup.Float3);
+                         }
+                     }
+                     break;
+                 case PropertyType.Float4:
+                 case PropertyType.Vec4:
+-                    WriteOffsetValue((Vector4)Value, handler, relativeOffsets);
++                    WriteOffsetValue((Vector4)Value, handler, relativeOffsets, SharedValueGroup.Float4);
+                     break;
+                 case PropertyType.Position:
+                     handler.Write((Vector3)Value);
+                     break;
+-                case PropertyType.Uint2: WriteOffsetValue((Uint2)Value, handler, relativeOffsets); break;
+-                case PropertyType.Uint3: WriteOffsetValue((Uint3)Value, handler, relativeOffsets); break;
+-                case PropertyType.Uint4: WriteOffsetValue((Uint4)Value, handler, relativeOffsets); break;
+-                case PropertyType.Int2: WriteOffsetValue((Int2)Value, handler, relativeOffsets); break;
+-                case PropertyType.Int3: WriteOffsetValue((Int3)Value, handler, relativeOffsets); break;
+-                case PropertyType.Int4: WriteOffsetValue((Int4)Value, handler, relativeOffsets); break;
+-                case PropertyType.Color: WriteOffsetValue((Color)Value, handler, relativeOffsets); break;
+-                case PropertyType.Rect: WriteOffsetValue((Rect)Value, handler, relativeOffsets); break;
+-                case PropertyType.RangeI: WriteOffsetValue((RangeI)Value, handler, relativeOffsets); break;
+-                case PropertyType.Size: WriteOffsetValue((Size)Value, handler, relativeOffsets); break;
++                case PropertyType.Uint2: WriteOffsetValue((Uint2)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Uint3: WriteOffsetValue((Uint3)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Uint4: WriteOffsetValue((Uint4)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Int2: WriteOffsetValue((Int2)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Int3: WriteOffsetValue((Int3)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Int4: WriteOffsetValue((Int4)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Color: WriteOffsetValue((Color)Value, handler, relativeOffsets, SharedValueGroup.Color); break;
++                case PropertyType.Rect: WriteOffsetValue((Rect)Value, handler, relativeOffsets, SharedValueGroup.Float4); break;
++                case PropertyType.RangeI: WriteOffsetValue((RangeI)Value, handler, relativeOffsets, SharedValueGroup.Integers); break;
++                case PropertyType.Size: WriteOffsetValue((Size)Value, handler, relativeOffsets, SharedValueGroup.Float2); break;
+                 case PropertyType.Action: handler.Write((long)Value); break;
+                 case PropertyType.UserDataAsset: handler.Write((long)Value); break;
+                 default:
+@@ -598,6 +598,9 @@ namespace ReeLib.Clip
+ 
+     public class NoHermiteKey(ClipVersion version) : KeyBase(version)
+     {
++        /// <summary>The key came from the 8 byte form of clip version 95, whose flags hold the key length one bit higher.</summary>
++        public bool WasCompact { get; set; }
++
+         public InterpolationType interpolation;
+         public uint unknown;
+         public object Value { get; set; } = null!;
+@@ -668,6 +671,51 @@ namespace ReeLib.Clip
+         public override string ToString() => $"[Frame {frame}|NoHermiteKey]: {Value}";
+     }
+ 
++    // clip version 95 stores names only as UTF-16 murmur hashes; CLIPNAMES is a text file with one known name per line
++    public static class HashedNames
++    {
++        private static readonly Dictionary<uint, string> names = Load();
++        private static Dictionary<uint, string> Load()
++        {
++            var d = new Dictionary<uint, string>();
++            var path = Environment.GetEnvironmentVariable("CLIPNAMES");
++            if (path != null) foreach (var line in File.ReadLines(path)) if (line.Length > 0) d[MurMur3HashUtils.GetHash(line)] = line;
++            return d;
++        }
++        public static string Get(uint hash) => names.TryGetValue(hash, out var n) ? n : "#" + hash.ToString("x8");
++    }
++
++    // clip version 95: 8 byte key { u16 frame, interpolation, flags, 4 byte value }
++    public class CompactKey(ClipVersion version) : KeyBase(version)
++    {
++        public InterpolationType interpolation;
++        public uint raw;
++
++        protected override bool DoRead(FileHandler handler)
++        {
++            frame = handler.Read<ushort>();
++            handler.Read(ref interpolation);
++            handler.Read(ref flags);
++            handler.Read(ref raw);
++            return true;
++        }
++
++        protected override bool DoWrite(FileHandler handler) => throw new NotSupportedException();
++
++        // the same key in the 16 byte form that clip version 85 uses
++        public NoHermiteKey Expand(PropertyType type) => new(Version) {
++            frame = frame, interpolation = interpolation, flags = flags, PropertyType = type, WasCompact = true,
++            Value = type switch {
++                PropertyType.F64 or PropertyType.F64_alt => (double)BitConverter.UInt32BitsToSingle(raw),
++                PropertyType.S8 => (sbyte)raw, PropertyType.U8 => (byte)raw, PropertyType.S16 => (short)raw, PropertyType.U16 => (ushort)raw,
++                PropertyType.S32 => (int)raw, PropertyType.U32 => raw, PropertyType.S64 => (long)(int)raw, PropertyType.U64 => (ulong)raw,
++                PropertyType.Bool => raw != 0,
++                _ => throw new NotSupportedException("compact key of type " + type),
++            },
++        };
++        public override string ToString() => $"[Frame {frame}|CompactKey]: {raw}";
++    }
++
+     public class PropertyInfo : ReadWriteModel
+     {
+         public ClipVersion Version { get; set; }
+@@ -697,6 +745,7 @@ namespace ReeLib.Clip
+             get {
+                 if (Version < ClipVersion.RE4) return 0;
+                 if (Version <= ClipVersion.DD2) return flags & 0b1111;
++                if (Version >= ClipVersion.WildsBeta) return (flags & 0b10000) != 0 ? 1 : 0;
+                 return (flags & 0b1000) != 0 ? 1 : 0;
+             }
+             set {
+@@ -711,7 +760,7 @@ namespace ReeLib.Clip
+ 
+         public int KeyType
+         {
+-            get => (flags >> 4) & 0b11;
++            get => Version >= ClipVersion.WildsBeta ? (flags >> 5) & 0b111 : (flags >> 4) & 0b11;
+             set => flags = (byte)(((value & 0b11) << 4) | (flags & 0b11001111));
+         }
+ 
+@@ -868,6 +917,7 @@ namespace ReeLib.Clip
+                 2 => clip.ActionKeys,
+                 3 => clip.NoHermiteKeys,
+                 0 => clip.NormalKeys,
++                4 => clip.CompactKeys,
+                 _ => throw new NotSupportedException("Unsupported key type " + KeyType),
+             };
+         }
+@@ -1012,7 +1062,11 @@ namespace ReeLib.Clip
+ 
+         public void ReadName(FileHandler handler, long unicodeOffset, long asciiOffset)
+         {
+-            if (Version >= ClipVersion.RE3)
++            if (Version >= ClipVersion.WildsBeta)
++            {
++                Name = HashedNames.Get(nameUtf16Hash);
++            }
++            else if (Version >= ClipVersion.RE3)
+             {
+                 Name = handler.ReadWString(unicodeOffset + nameOffset * 2);
+             }
+@@ -1066,6 +1120,7 @@ namespace ReeLib.Clip
+         internal long actionKeysOffset;
+         internal long boolKeysOffset;
+         internal long noHermiteKeysOffset;
++        internal long compactKeysOffset;
+         internal long speedPointOffset;
+         internal long hermiteDataOffset;
+         internal long bezier3DDataOffset;
+@@ -1101,7 +1156,6 @@ namespace ReeLib.Clip
+                 action.Do(ref actionKeysCount);
+                 action.Do(ref noHermiteKeysCount);
+                 action.Do(ref uknCount3);
+-                DataInterpretationException.DebugThrowIf(uknCount3 > 0);
+             }
+             if (version < ClipVersion.RE3)
+             {
+@@ -1116,6 +1170,7 @@ namespace ReeLib.Clip
+                 action.Do(ref actionKeysOffset);
+                 action.Do(ref noHermiteKeysOffset);
+             }
++            action.Do(version >= ClipVersion.WildsBeta, ref compactKeysOffset);
+             action.Do(ref speedPointOffset);
+             action.Do(ref hermiteDataOffset);
+             action.Do(version is not ClipVersion.RE4 and not ClipVersion.SF6, ref bezier3DDataOffset);
+@@ -1402,10 +1457,14 @@ namespace ReeLib.Clip
+         public List<BoolKey> BoolKeys { get; } = new();
+         public List<ActionKey> ActionKeys { get; } = new();
+         public List<NoHermiteKey> NoHermiteKeys { get; } = new();
++        public List<CompactKey> CompactKeys { get; } = new();
+         public List<Bezier3DKeys> Bezier3DData { get; } = new();
+         public List<SpeedPointData> SpeedPointData { get; } = new();
+         public List<ClipInfoStruct> ClipInfoList { get; } = new();
+ 
++        /// <summary>Do not write the extra data block when the file that was read had none.</summary>
++        public bool OmitEmptyExtraData { get; set; }
++
+         public float FrameCount { get => Header.numFrames; set => Header.numFrames = value; }
+         public Guid Guid { get => Header.guid; set => Header.guid = value; }
+ 
+@@ -1421,6 +1480,7 @@ namespace ReeLib.Clip
+             BoolKeys.Clear();
+             ActionKeys.Clear();
+             NoHermiteKeys.Clear();
++            CompactKeys.Clear();
+             Bezier3DData.Clear();
+             SpeedPointData.Clear();
+             ClipInfoList.Clear();
+@@ -1491,11 +1551,15 @@ namespace ReeLib.Clip
+             handler.Align(8);
+             clipHeader.stringsEndOffset = handler.Tell();
+ 
+-            handler.Align(16);
+-            clipHeader.endClipStructsOffset = handler.Tell();
+-            if (Version != ClipVersion.RE7)
++            // clips inside .gui files have no such block: their offset is 0 when read, and stays 0
++            if (clipHeader.endClipStructsOffset != 0 || !OmitEmptyExtraData)
+             {
+-                ExtraPropertyData.Write(handler);
++                handler.Align(16);
++                clipHeader.endClipStructsOffset = handler.Tell();
++                if (Version != ClipVersion.RE7)
++                {
++                    ExtraPropertyData.Write(handler);
++                }
+             }
+ 
+             clipHeader.Write(handler, start);
+@@ -1514,7 +1578,7 @@ namespace ReeLib.Clip
+                 {
+                     Property property = new(Version);
+                     property.Info.Read(handler);
+-                    property.Info.FunctionName = handler.ReadAsciiString(clipHeader.namesOffset + property.Info.nameOffset);
++                    property.Info.FunctionName = Version >= ClipVersion.WildsBeta ? HashedNames.Get(property.Info.nameUtf16Hash) : handler.ReadAsciiString(clipHeader.namesOffset + property.Info.nameOffset);
+                     Properties.Add(property);
+                     speedPointCount += (int)property.Info.speedPointNum;
+                 }
+@@ -1568,6 +1632,17 @@ namespace ReeLib.Clip
+                 }
+             }
+ 
++            if (Version >= ClipVersion.WildsBeta && clipHeader.uknCount3 > 0)
++            {
++                handler.Seek(clipHeader.compactKeysOffset);
++                for (int i = 0; i < clipHeader.uknCount3; i++)
++                {
++                    CompactKey key = new(Version);
++                    key.Read(handler);
++                    CompactKeys.Add(key);
++                }
++            }
++
+             // sub properties or sub keys
+             foreach (var property in Properties)
+             {
+@@ -1596,8 +1671,10 @@ namespace ReeLib.Clip
+                     for (long i = property.Info.ChildStartIndex; i < property.Info.ChildMembershipCount + property.Info.ChildStartIndex; i++)
+                     {
+                         var key = (KeyBase)list[(int)i]!;
++                        if (key is CompactKey ck) key = ck.Expand(property.Info.DataType);
++                        else if (Version >= ClipVersion.WildsBeta && property.Info.DataType is PropertyType.Enum or PropertyType.Str8) { ((NoHermiteKey)key).PropertyType = property.Info.DataType; ((NoHermiteKey)key).Value = handler.ReadAsciiString(clipHeader.namesOffset + (long)handler.Read<ulong>(key.Start + (key is NormalKey ? 16 : 8)), -1, true); }
++                        else key.ReadValue(handler, property.Info.DataType, Header);
+                         property.Keys.Add(key);
+-                        key.ReadValue(handler, property.Info.DataType, Header);
+                     }
+                 }
+ 
+@@ -1794,36 +1871,7 @@ namespace ReeLib.Clip
+                     allProps.AddRange(props);
+                     foreach (var prop in props)
+                     {
+-                        if (!prop.IsPropertyContainer)
+-                        {
+-                            prop.Keys ??= new();
+-                            prop.Info.ChildMembershipCount = (ushort)prop.Keys.Count;
+-                            prop.Info.ExtraKeyCount = prop.ExtraKeys?.Count ?? 0;
+-                            if (prop.Keys.Count == 0 && prop.Info.ExtraKeyCount == 0)
+-                            {
+-                                prop.Info.ChildStartIndex = 0;
+-                                continue;
+-                            }
+-                            var firstKey = prop.Keys.FirstOrDefault() ?? prop.ExtraKeys!.First();
+-                            (IList keyList, int keyType) = firstKey switch {
+-                                NormalKey => (clip.NormalKeys, 0),
+-                                BoolKey => ((IList)clip.BoolKeys, 1),
+-                                ActionKey => (clip.ActionKeys, 2),
+-                                NoHermiteKey => (clip.NoHermiteKeys, 3),
+-                                _ => throw new NotImplementedException("Unsupported key type " + firstKey.GetType()),
+-                            };
+-                            prop.Info.ChildStartIndex = keyList.Count;
+-                            prop.Info.KeyType = keyType;
+-
+-                            foreach (var key in prop.Keys) {
+-                                keyList.Add(key);
+-                            }
+-                            if (prop.ExtraKeys?.Count > 0)
+-                            {
+-                                foreach (var key in prop.ExtraKeys) keyList.Add(key);
+-                            }
+-                            continue;
+-                        }
++                        if (!prop.IsPropertyContainer) continue;
+ 
+                         if (!(prop.ChildProperties?.Count > 0))
+                         {
+@@ -1842,6 +1890,39 @@ namespace ReeLib.Clip
+                 }
+                 InsertProperties(Properties, this, track.Properties);
+             }
++
++            // keys are stored in the order of the flat property list
++            foreach (var prop in Properties)
++            {
++                if (prop.IsPropertyContainer) continue;
++
++                prop.Keys ??= new();
++                prop.Info.ChildMembershipCount = (ushort)prop.Keys.Count;
++                prop.Info.ExtraKeyCount = prop.ExtraKeys?.Count ?? 0;
++                if (prop.Keys.Count == 0 && prop.Info.ExtraKeyCount == 0)
++                {
++                    prop.Info.ChildStartIndex = 0;
++                    continue;
++                }
++                var firstKey = prop.Keys.FirstOrDefault() ?? prop.ExtraKeys!.First();
++                (IList keyList, int keyType) = firstKey switch {
++                    NormalKey => (NormalKeys, 0),
++                    BoolKey => ((IList)BoolKeys, 1),
++                    ActionKey => (ActionKeys, 2),
++                    NoHermiteKey => (NoHermiteKeys, 3),
++                    _ => throw new NotImplementedException("Unsupported key type " + firstKey.GetType()),
++                };
++                prop.Info.ChildStartIndex = keyList.Count;
++                prop.Info.KeyType = keyType;
++
++                foreach (var key in prop.Keys) {
++                    keyList.Add(key);
++                }
++                if (prop.ExtraKeys?.Count > 0)
++                {
++                    foreach (var key in prop.ExtraKeys) keyList.Add(key);
++                }
++            }
+         }
+ 
+         public override string ToString() => $"Clip {Header.guid}";
+diff --git a/REE-Lib/RszFile/GuiFile.cs b/REE-Lib/RszFile/GuiFile.cs
+index 5ecf757..cc78582 100644
+--- a/REE-Lib/RszFile/GuiFile.cs
++++ b/REE-Lib/RszFile/GuiFile.cs
+@@ -292,9 +292,13 @@ namespace ReeLib
+ 
+                 foreach (var container in Containers)
+                 {
+-                    handler.Align(16);
+-                    container.Info.elementsOffset = handler.Tell();
+-                    handler.Write((long)container.Elements.Count);
++                    if (container.Elements.Count > 0)
++                    {
++                        container.Info.elementsOffset = handler.Tell();
++                        handler.Write((long)container.Elements.Count);
++                    }
++                    else container.Info.elementsOffset = 0;
++
+                     for (int i = 0; i < container.Elements.Count; ++i)
+                     {
+                         container.Elements[i].Write(handler);
+@@ -308,7 +312,7 @@ namespace ReeLib
+                     container.Info.clipsOffset = handler.Tell();
+                     handler.Write(container.Clips.Count);
+                     handler.Write(container.Clips.DistinctBy(c => c.name).Count()); // maybe
+-                    handler.Skip(container.Clips.Count * 8);
++                    handler.WriteNull(Math.Max(1, container.Clips.Count) * 8); // an empty list still has one blank offset
+                     for (int i = 0; i < container.Clips.Count; ++i)
+                     {
+                         handler.Write(container.Info.clipsOffset + 8 + i * 8, handler.Tell());
+@@ -387,7 +391,7 @@ namespace ReeLib
+             }
+ 
+             handler.Seek(endSectionOffset);
+-            handler.Align(16);
++            if (header.GuiVersion < GuiVersion.MHWilds) handler.Align(16);
+ 
+             if (header.GuiVersion < GuiVersion.DD2)
+             {
+@@ -431,7 +435,8 @@ namespace ReeLib
+ 
+             handler.StringTableFlush();
+             handler.AsciiStringTableFlush();
+-            handler.OffsetContentTableFlush();
++            if (header.GuiVersion >= GuiVersion.MHWilds) handler.OffsetContentTableFlushShared();
++            else handler.OffsetContentTableFlush();
+ 
+             header.Write(handler, 0);
+             return true;
+@@ -623,8 +628,8 @@ namespace ReeLib.Gui
+             ID.Write(handler, Version);
+             handler.WriteOffsetContent(h => {
+                 h.Write((long)Items.Count);
+-                foreach (var id in Items) id.Write(handler, Version);
+-            });
++                foreach (var id in Items) id.Write(h, Version);
++            }, SharedValueGroup.IdList);
+             handler.Write(ref propertyType);
+             handler.WriteNull(3);
+             handler.Write(ref uknInt);
+@@ -771,7 +776,7 @@ namespace ReeLib.Gui
+                 handler.WriteOffsetContent((h) => {
+                     h.Write((long)TargetIDs.Count);
+                     foreach (var id in TargetIDs) h.Write(id.AsID);
+-                });
++                }, SharedValueGroup.IdList);
+             }
+             else
+             {
+@@ -1060,6 +1065,7 @@ namespace ReeLib.Gui
+             handler.Write(offset + 8, handler.Tell()); // extraAttributesOffset
+             handler.Write((long)ExtraAttributes.Count);
+             ExtraAttributes.Write(handler);
++            if (Version >= GuiVersion.MHWilds && ExtraAttributes.Count == 0) handler.WriteNull(32); // an empty list still has one blank attribute
+ 
+             if (ExtraStateRefs.Count > 0) // extraStateRefOffset
+             {
+diff --git a/REE-Lib/RszFile/MotFile.cs b/REE-Lib/RszFile/MotFile.cs
+index 6b40664..dba0ad8 100644
+--- a/REE-Lib/RszFile/MotFile.cs
++++ b/REE-Lib/RszFile/MotFile.cs
+@@ -430,6 +430,7 @@ namespace ReeLib.Mot
+         LoadVector3sXYAxis16Bit,
+         LoadVector3sYZAxis16Bit,
+         LoadVector3sXZAxis16Bit,
++        LoadVector3sZXAxis16Bit,
+         LoadVector3sXYAxis20Bit,
+         LoadVector3sYZAxis20Bit,
+         LoadVector3sZXAxis20Bit,
+@@ -562,7 +563,7 @@ namespace ReeLib.Mot
+                         Vector3Decompression.LoadVector3sZXAxis28Bit or Vector3Decompression.LoadVector3sYZAxis28Bit or Vector3Decompression.LoadVector3sXYAxis28Bit or
+                         Vector3Decompression.LoadVector3sZXAxis24Bit or Vector3Decompression.LoadVector3sYZAxis24Bit or Vector3Decompression.LoadVector3sXYAxis24Bit or
+                         Vector3Decompression.LoadVector3sXYAxis20Bit or Vector3Decompression.LoadVector3sYZAxis20Bit or Vector3Decompression.LoadVector3sZXAxis20Bit or
+-                        Vector3Decompression.LoadVector3sXYAxis16Bit or Vector3Decompression.LoadVector3sXZAxis16Bit or Vector3Decompression.LoadVector3sYZAxis16Bit or
++                        Vector3Decompression.LoadVector3sXYAxis16Bit or Vector3Decompression.LoadVector3sXZAxis16Bit or Vector3Decompression.LoadVector3sYZAxis16Bit or Vector3Decompression.LoadVector3sZXAxis16Bit or
+                         Vector3Decompression.LoadVector3sYZAxis12Bit or Vector3Decompression.LoadVector3sXZAxis12Bit or Vector3Decompression.LoadVector3sXYAxis12Bit or
+                         Vector3Decompression.LoadVector3sYZAxis8Bit or Vector3Decompression.LoadVector3sXZAxis8Bit or Vector3Decompression.LoadVector3sXYAxis8Bit
+                     )
+@@ -832,8 +833,8 @@ namespace ReeLib.Mot
+             { 0x43000, Vector3Decompression.LoadVector3sZAxis },
+             { 0x44000, Vector3Decompression.LoadVector3sXYZAxis },
+             { 0x45000, Vector3Decompression.LoadVector3sXYAxis16Bit },
+-            { 0x46000, Vector3Decompression.LoadVector3sXZAxis16Bit },
+-            { 0x47000, Vector3Decompression.LoadVector3sYZAxis16Bit },
++            { 0x46000, Vector3Decompression.LoadVector3sYZAxis16Bit },
++            { 0x47000, Vector3Decompression.LoadVector3sZXAxis16Bit },
+             { 0x50000, Vector3Decompression.LoadVector3s13Bit }, // 5B (40 bits) per value
+             { 0x55000, Vector3Decompression.LoadVector3sXYAxis20Bit },
+             { 0x56000, Vector3Decompression.LoadVector3sYZAxis20Bit },
+@@ -1173,6 +1174,13 @@ namespace ReeLib.Mot
+                             translation.Z = unpackData[1] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[4];
+                             break;
+                         }
++                    case Vector3Decompression.LoadVector3sZXAxis16Bit:
++                        {
++                            translation.Z = unpackData[0] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[4];
++                            translation.X = unpackData[1] * (handler.Read<ushort>() * (1f / 0xFFFF)) + unpackData[2];
++                            translation.Y = unpackData[3];
++                            break;
++                        }
+                     case Vector3Decompression.LoadVector3sYZAxis16Bit:
+                         {
+                             translation.X = unpackData[2];
+@@ -1474,6 +1482,10 @@ namespace ReeLib.Mot
+                             handler.Write((ushort)MathF.Round((translation.Z - unpackData[4]) / unpackData[1] * 0xFFFF));
+                             break;
+                         }
++                    case Vector3Decompression.LoadVector3sZXAxis16Bit:
++                        handler.Write((ushort)MathF.Round((translation.Z - unpackData[4]) / unpackData[0] * 0xFFFF));
++                        handler.Write((ushort)MathF.Round((translation.X - unpackData[2]) / unpackData[1] * 0xFFFF));
++                        break;
+                     case Vector3Decompression.LoadVector3sYZAxis16Bit:
+                         {
+                             handler.Write((ushort)MathF.Round((translation.Y - unpackData[3]) / unpackData[0] * 0xFFFF));
+@@ -2044,6 +2056,7 @@ namespace ReeLib.Mot
+                         unpackData[0] = scale.X; unpackData[1] = scale.Z;
+                         SetVector(unpackData, 2, min);
+                         break;
++                    case Vector3Decompression.LoadVector3sZXAxis16Bit:
+                     case Vector3Decompression.LoadVector3sZXAxis20Bit:
+                     case Vector3Decompression.LoadVector3sZXAxis24Bit:
+                     case Vector3Decompression.LoadVector3sZXAxis28Bit:
+@@ -2200,7 +2213,7 @@ namespace ReeLib.Mot
+             handler.Read(ref category);
+             handler.ReadBytes(uknBytes);
+ 
+-            ClipEntry.Read(handler);
++            if (Environment.GetEnvironmentVariable("SKIPCLIP") != null) return true; ClipEntry.Read(handler);
+             if (ClipEntry.Header.version > ClipVersion.RE7 && trackDataCount > 0)
+             {
+                 handler.Seek(trackDataOffset);
+diff --git a/REE-Lib/RszFile/MotlistFile.cs b/REE-Lib/RszFile/MotlistFile.cs
+index 60937e9..5ea4c46 100644
+--- a/REE-Lib/RszFile/MotlistFile.cs
++++ b/REE-Lib/RszFile/MotlistFile.cs
+@@ -86,7 +86,7 @@ namespace ReeLib.Motlist
+             MotVersion.SF6 => ClipVersion.SF6,
+             MotVersion.RE4 => ClipVersion.RE4,
+             MotVersion.DD2 => ClipVersion.DD2,
+-            MotVersion.MHWILDS => ClipVersion.MHWilds,
++            MotVersion.MHWILDS => (Environment.GetEnvironmentVariable("CLIPVER") is string cv ? (ClipVersion)int.Parse(cv) : ClipVersion.MHWilds),
+             MotVersion.MHStories3 => ClipVersion.MHStories3,
+             MotVersion.OniWS => ClipVersion.RE9,
+             MotVersion.RE9 => ClipVersion.RE9,
+diff --git a/REE-Lib/RszFile/RcolFile.cs b/REE-Lib/RszFile/RcolFile.cs
+index f8d4a86..6745d05 100644
+--- a/REE-Lib/RszFile/RcolFile.cs
++++ b/REE-Lib/RszFile/RcolFile.cs
+@@ -178,7 +178,7 @@ namespace ReeLib.Rcol
+ 
+         protected override bool DoWrite(FileHandler handler)
+         {
+-            NameHash = MurMur3HashUtils.GetHash(Name ??= string.Empty);
++            Name ??= string.Empty; if (Name.Length > 0) NameHash = MurMur3HashUtils.GetHash(Name); /* local: keep stored hashes of stripped names */
+             NumMaskGuids = MaskGuids?.Count ?? 0;
+             ReadWriteShared(new FileHandlerWrite(handler));
+ 
+@@ -305,9 +305,9 @@ namespace ReeLib.Rcol
+         protected override bool ReadWrite<THandler>(THandler action)
+         {
+             if (action is FileHandlerWrite) {
+-                PrimaryJointNameHash = MurMur3HashUtils.GetHash(primaryJointNameStr ?? string.Empty);
+-                SecondaryJointNameHash = MurMur3HashUtils.GetHash(secondaryJointNameStr ?? string.Empty);
+-                NameHash = MurMur3HashUtils.GetHash(Name ?? string.Empty);
++                if (!string.IsNullOrEmpty(primaryJointNameStr)) PrimaryJointNameHash = MurMur3HashUtils.GetHash(primaryJointNameStr ?? string.Empty);
++                if (!string.IsNullOrEmpty(secondaryJointNameStr)) SecondaryJointNameHash = MurMur3HashUtils.GetHash(secondaryJointNameStr ?? string.Empty);
++                if (!string.IsNullOrEmpty(Name)) NameHash = MurMur3HashUtils.GetHash(Name ?? string.Empty);
+             }
+ 
+             action.Do(ref Guid);
+@@ -327,7 +327,7 @@ namespace ReeLib.Rcol
+                 action.HandleOffsetWString(ref secondaryJointNameStr);
+                 action.Do(ref PrimaryJointNameHash);
+                 action.Do(ref SecondaryJointNameHash);
+-                if (action.Handler.FileVersion >= 28)
++                if (action.Handler.FileVersion >= 29 /* local: Wilds .28 files have no cmat path */)
+                 {
+                     action.HandleOffsetWString(ref cmatPath);
+                     action.Null(8);

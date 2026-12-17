@@ -1,0 +1,52 @@
+// names the target game's own weapon animations use
+allow out/ml/props_retail.txt
+allow out/ml/props_retail00.txt
+// left out: effects this game does not have, and the two sounds of the boost motions, which run on a spare layer and get theirs from the script
+nofx 13-6
+nosnd 2210627607 1025126091
+// beta hit set : target hit set with the same hit shape
+sets 4020:26 4024:22
+sets 14:14 15:15 16:16 17:17 4005:17 4033:104 4034:105 4035:106 4036:107 4037:107
+sets 4043:100 4082:101 4083:102 4084:103 4085:103 4044:104 4086:105 4087:106 4088:107 4089:107
+sets 4090:44 4091:45 4092:46 4093:47 4094:44 4095:45 4096:46 4097:47
+sets 4062:100 4063:101 4064:102 4065:103 4066:103 4072:104 4073:105 4074:106 4075:107 4076:107
+sets 4057:1044 4108:1046 4112:1048 4116:1048 4058:1044 4109:1046 4113:1048 4117:1048
+sets 4059:22 4110:23 4114:24 4118:24 4060:26 4111:26 4115:26 4119:26
+sets 4098:22 4099:23 4100:24 4101:25 4102:104 4103:105 4104:106 4105:107 4007:25 4054:107 4106:704 4107:705
+// ordinary moves keep their own hit sets
+sets 48:48
+// the beta's bracer effects (its tracks HunterGauntletEffectRange / Trigger, unknown to this game) as ordinary effect tracks: effect list entry @ frames, frames from the beta's tracks
+newfx _040 14-1@25-130,14-10@25-29,14-11@118-122
+newfx _045 14-1@0-45
+newfx _044 14-1@0-45
+newfx _080 14-1@110-146,14-12@110-114
+newfx _078 14-1@0-74
+newfx _076_Loop 14-1@0-113
+newfx _075 14-1@0-71,14-13@68-72
+newfx _050 14-1@26-65,14-14@26-30
+newfx _056 14-1@0-55,14-15@10-14
+newfx _053 14-1@21-110,14-16@22-26,14-17@90-94
+newfx _054 14-1@0-47
+newfx _055_Loop 14-1@0-100
+newfx _057 14-1@0-61
+newfx _085 14-1@52-89,14-12@52-56
+newfx _081 14-1@66-99,14-12@66-70
+newfx _082 14-1@74-106,14-12@74-78
+newfx _083 14-1@52-83,14-12@52-56
+newfx _086 14-1@73-105,14-18@73-77
+newfx _077 14-1@0-132,14-12@25-29
+newfx _084 14-1@52-87,14-12@52-56
+// the sounds of those effects (which one: the beta's sound junctions), as ordinary sound tracks: trigger @ frame
+newsnd _040 4087473595@25,1279173042@118
+newsnd _080 1279173042@110
+newsnd _075 3746206220@68
+newsnd _050 1279173042@26
+newsnd _056 1279173042@10
+newsnd _053 1279173042@22,3746206220@90
+newsnd _085 1279173042@52
+newsnd _081 1279173042@66
+newsnd _082 1279173042@74
+newsnd _083 1279173042@52
+newsnd _086 1279173042@73
+newsnd _077 1279173042@25
+newsnd _084 1279173042@52
