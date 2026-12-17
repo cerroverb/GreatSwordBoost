@@ -1,8 +1,10 @@
 # Great Sword Boost
 
+This mod is no longer maintained. Use [Ascendance](https://github.com/LumineBot/Ascendance) instead. It ports the same beta moves for the great sword and other weapons, with the beta's own hit data. What it lacked from here, showing the moves to other players online, was sent there as a pull request.
+
 A REFramework mod for Monster Hunter Wilds that ports the Boost Bracer greatsword moves from the Ascendance beta to the current version of the game, with the beta's animations, effects, sounds and boost gauge.
 
-This came out of my Surge mod (Surge Slash Combo and Rage Slash from Sunbreak). It's more of a research project to get that moveset working with boost mode, as any work I do here should carry over when Ascendance comes out. As such, don't expect a ton of updates, but PRs are welcome.
+This came out of my Surge mod (Surge Slash Combo and Rage Slash from Sunbreak). It's more of a research project to get that moveset working with boost mode, as any work I do here should carry over when Ascendance comes out.
 
 Download the Fluffy Mod Manager zip from [Releases](https://github.com/cerroverb/GreatSwordBoost/releases). It needs REFramework.
 
