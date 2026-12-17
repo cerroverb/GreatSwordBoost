@@ -8,12 +8,7 @@ Download the Fluffy Mod Manager zip from [Releases](https://github.com/cerroverb
 
 This repo has the source only. The game files the mod needs are not included, because they belong to Capcom.
 
-## What's in here
-
-- `reframework/autorun/gs_bracer.lua` is the whole script of the mod. It needs the animation, effect, sound and menu files that go with it.
-- `tools/parts` has the pieces that script is put together from, plus two simulations that test it without the game.
-- `tools/motport` and `tools/guiport` convert animations and the gauge to the format of the current game. They need RE-Engine-Lib with the changes in `tools/ree-lib-local.patch`.
-- The other scripts in `tools` build the effect, sound and action guide files and the package.
+The whole script is `reframework/autorun/gs_bracer.lua`. It needs the animation, effect, sound and menu files that go with it. `tools/parts` has the pieces the script is put together from, plus two simulations that test it without the game. `tools/motport` and `tools/guiport` convert animations and the gauge to the format of the current game. They need RE-Engine-Lib with the changes in `tools/ree-lib-local.patch`. The other scripts in `tools` build the effect, sound and action guide files and the package.
 
 You have to supply your own game files. Copy `tools/paths.example.json` to `tools/paths.json` and set your folders. The scripts expect the extracted files under `out/` and are the ones I used, not a one-click build. The action guide build also starts from the files of my Surge mod.
 
@@ -21,10 +16,6 @@ To run the simulations, copy `tools/parts` to `out/bracer` and run `join.py` the
 
 `tools/pk.py` reads files out of the game's archives through a module called `pak`, which is not included. Any PAK extractor for RE Engine games can replace it.
 
-## Credits
-
 praydog for REFramework. Long Sword Boost, Switch Axe Boost and Charge Blade Boost for showing how this could be done. Loading the animations and running the boost motion on a spare layer follow their approach.
-
-## License
 
 MIT, see LICENSE. It covers the code in this repo, not Capcom's files.
